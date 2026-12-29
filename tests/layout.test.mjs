@@ -63,3 +63,57 @@ test('grid transitions follow scrolled thumbnail bounds at either camera depth',
         assert.ok(Math.abs(scale.x / scale.y - 2.5) < 1e-9);
     }
 });
+
+const {slidePreview, slideImages} = await loadModule('photoTransition');
+
+test('preview slides keep the previous and next photos in view when the camera changes', () => {
+    for (const direction of [-1, 1]) {
+        const camera = new THREE.PerspectiveCamera(46, 1.6, 0.1, 1000);
+        const outgoing = new THREE.Mesh();
+        const incoming = new THREE.Mesh();
+        const view = {camera, frames: [outgoing, incoming], currentIndex: 1};
+        outgoing.position.z = -8;
+        outgoing.scale.set(5, 3, 1);
+        incoming.visible = false;
+        const poses = scenePoses(view);
+
+        // Change the viewing angle, distance and aspect ratio of the photo.
+        camera.position.x = 12;
+        camera.rotation.y = Math.PI / 2;
+        camera.updateMatrixWorld();
+        incoming.visible = true;
+        incoming.position.x = 8;
+        incoming.rotation.y = Math.PI / 2;
+        incoming.scale.set(1.5, 2, 1);
+        outgoing.visible = false;
+        view.photoTransition = {poses, previous: poses.get(outgoing), direction, progress: 0.5};
+        slidePreview(view);
+        const a = outgoing.position.clone().project(camera);
+        const b = incoming.position.clone().project(camera);
+        assert.ok(outgoing.visible && a.x * direction < 0 && b.x * direction > 0);
+        assert.ok(Math.abs(a.x + b.x) < 1e-9);
+        assert.equal(outgoing.material.opacity, 0.75);
+        assert.equal(incoming.material.opacity, 0.75);
+        assert.ok(Math.abs(outgoing.scale.x / outgoing.scale.y - 5 / 3) < 1e-9);
+        assert.ok(Math.abs(incoming.scale.x / incoming.scale.y - 0.75) < 1e-9);
+
+        // Reverse the direction while both photos are visible.
+        const midSlide = scenePoses(view);
+        view.currentIndex = 0;
+        view.photoTransition = {poses: midSlide, previous: midSlide.get(incoming), direction: -direction, progress: 0};
+        outgoing.position.set(4, 0, 0);
+        incoming.visible = false;
+        slidePreview(view);
+        assert.ok(outgoing.position.clone().project(camera).distanceTo(a) < 1e-9);
+        assert.ok(incoming.position.clone().project(camera).distanceTo(b) < 1e-9);
+    }
+});
+
+test('Grid changes without animation for reduced motion or the same selection', () => {
+    for (const [direction, reducedMotion] of [[1, true], [-1, true], [0, false]]) {
+        let removed = false;
+        const old = {remove: () => { removed = true; }};
+        slideImages(old, {}, direction, reducedMotion);
+        assert.ok(removed);
+    }
+});

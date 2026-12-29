@@ -1,5 +1,6 @@
 import { resolveShape } from './shapes.js';
-import { blendLayout } from './layoutTransition.js';
+import { blendLayout, scenePoses } from './layoutTransition.js';
+import { slideDuration, slidePreview } from './photoTransition.js';
 
 // Three.js is loaded when the sphere is requested.
 let THREE;
@@ -21,7 +22,7 @@ export class View3D {
         this.currentIndex = 0;
         this.shapeEmoji = resolveShape(document.querySelector('meta[name="gallery-shape-emoji"]')?.content);
         this.useShape = Boolean(this.shapeEmoji);
-        this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        this.motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
         this.isDragging = false;
         // Time & Stats
         this.clock = null;
@@ -37,6 +38,10 @@ export class View3D {
         // Rendering Control
         this.isPaused = false;
         this.animationId = null;
+    }
+
+    get reducedMotion() {
+        return this.motionPreference.matches;
     }
 
     init(images, onSelect, onPreload, isMobile = false, isDebug = false, onMagnify = null, onThumbnailSettled = null, metadata = {}) {
@@ -201,10 +206,38 @@ export class View3D {
         this.onSelect(index, true);
     }
 
-    goToIndex(index) {
-        if (this.frames[index]) {
-            this.currentIndex = index;
+    goToIndex(index, opening = false) {
+        if (!this.frames[index]) return;
+        const changed = this.currentIndex !== index;
+        this.currentIndex = index;
+        if (!opening && !this.museum && !this.useShape && this.layout !== 'LINE') {
+            this.centerOrbit(index, changed && this.didSelect);
         }
+        this.didSelect = true;
+        this.requestRender();
+    }
+
+    centerOrbit(index, animate = false) {
+        this.orbitTween?.kill();
+        this.currentIndex = index;
+        this.velocity.set(0, 0);
+        const anchor = this.frames[index]?.userData.anchor;
+        if (!anchor || this.useShape) return;
+        const start = this.orbit.clone();
+        const facing = anchor.clone().applyQuaternion(start);
+        const end = new THREE.Quaternion().setFromUnitVectors(facing, new THREE.Vector3(0, 0, 1)).multiply(start);
+        if (!animate || this.reducedMotion) {
+            this.orbit.copy(end);
+            return;
+        }
+        const turn = {progress: 0};
+        this.orbitTween = gsap.to(turn, {
+            progress: 1, duration: 0.55, ease: 'power2.inOut',
+            onUpdate: () => {
+                this.orbit.copy(start).slerp(end, turn.progress);
+                this.requestRender();
+            }
+        });
     }
 
     updateFPS() {
@@ -218,6 +251,33 @@ export class View3D {
             this.frameCount = 0;
             this.lastTime = time;
         }
+    }
+
+    beginPhotoTransition(direction) {
+        this.finishPhotoTransition();
+        if (this.reducedMotion || !direction) return;
+
+        const poses = scenePoses(this);
+        const previous = poses.get(this.frames[this.currentIndex]) || poses.values().next().value;
+        if (!previous || previous.position.z >= 0) return;
+
+        // If navigation interrupts the opening flight, keep its last rendered
+        // pose and use the normal, fully focused pose for the destination.
+        gsap.killTweensOf(this, 'focus');
+        this.focus = 1;
+        const slide = this.photoTransition = {poses, previous, direction, progress: 0};
+        slide.tween = gsap.to(slide, {
+            progress: 1, duration: slideDuration / 1000, ease: 'sine.inOut',
+            onUpdate: () => this.requestRender(),
+            onComplete: () => this.finishPhotoTransition()
+        });
+    }
+
+    finishPhotoTransition() {
+        if (!this.photoTransition) return;
+        this.photoTransition.tween.kill();
+        this.photoTransition = null;
+        this.requestRender();
     }
 
     beginTransition(poses, toGrid, grid) {
@@ -250,6 +310,7 @@ export class View3D {
 
     renderFrame() {
         if (this.transition) blendLayout(this);
+        if (this.photoTransition) slidePreview(this);
         this.renderer.render(this.scene, this.camera);
     }
 

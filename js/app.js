@@ -2,9 +2,10 @@ import { cameraSettings, renderCameraSettings, renderPhotoInfo } from './photoMe
 
 import { addAurora } from './aurora.js?v=2';
 import { setGalleryIcon } from './galleryIcon.js';
+import { slideImages } from './photoTransition.js';
 import { gridPoses, scenePoses } from './layoutTransition.js';
-import { DesktopView3D } from './desktopView3d.js?v=6';
-import { MobileView3D } from './mobileView3d.js?v=6';
+import { DesktopView3D } from './desktopView3d.js?v=7';
+import { MobileView3D } from './mobileView3d.js?v=7';
 import { View2D } from './view2d.js?v=5';
 import { SettingsManager } from './settings.js?v=3';
 import { ViewStateManager } from './ViewStateManager.js?v=2';
@@ -212,6 +213,7 @@ class App {
                 zoomBtn.title = 'Return to Preview';
             }
 
+            this.view3d.finishPhotoTransition();
             // Hide arrows in magnifier
             this.ui.leftArrow.hidden = true;
             this.ui.rightArrow.hidden = true;
@@ -233,6 +235,7 @@ class App {
             if (this.mode === '3D') {
                 document.getElementById('gallery-3d').style.display = 'block';
                 this.view3d.resumeRendering();
+                this.view3d.finishPhotoTransition();
                 this.view3d.exitLineView();
             }
 
@@ -775,7 +778,7 @@ class App {
 
         // 2. Block navigation ONLY if specifically zoomed in (panning)
         if (this.viewState.getState() === 'detail') return;
-        if (this.ui.fullImageContainer.isZoomed && this.ui.fullImageContainer.isZoomed()) return;
+        if (this.mode === '2D' && this.ui.fullImageContainer.isZoomed?.()) return;
 
         if (Math.abs(this.touchStartX - this.touchEndX) > this.swipeThresh) {
             if (this.touchEndX < this.touchStartX) this.next();
@@ -793,7 +796,7 @@ class App {
     changeLayout(layout, museum) {
         const view = this.view3d;
         const {grid, stage} = this.ui;
-        const animate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const animate = !view.reducedMotion;
         const toGrid = layout === '2D';
         const fromGrid = this.mode === '2D';
         const poses = animate && !toGrid
@@ -877,10 +880,12 @@ class App {
         this.log(`selectImage Idx:${index} Open:${openViewer} Detail:${isDetail}`);
         if (index < 0 || index >= this.images.length) return;
 
-        // Infer direction if not explicitly given and we are close
-        if (direction === 0 && this.currentIndex !== index) {
-            direction = index > this.currentIndex ? 1 : -1;
-            // Wrap-around logic? If jumping from last to first (future feature), handle here.
+        // Preserve explicit Next/Previous direction at the ends of the collection.
+        if (index === this.currentIndex) direction = 0;
+        else if (!direction) direction = Math.sign(index - this.currentIndex);
+
+        if (direction && this.mode === '3D' && this.viewState.is('preview')) {
+            this.view3d.beginPhotoTransition(direction);
         }
 
         if (this.mode === '2D' && openViewer && this.viewState.getState() === 'explore') {
@@ -892,37 +897,17 @@ class App {
         if (this.mode === '3D') this.view3d.goToIndex(index, openViewer);
         else this.view2d.goToIndex(index);
 
-        // Update image counter
-        if (this.ui.imageCounter) {
-            this.ui.imageCounter.textContent = `${index + 1} / ${this.images.length}`;
-        }
-
-        // Use the same EXIF formatting for the exhibit, preview, and magnifier.
-        const data = this.metadata[this.images[index]] || {};
-        renderCameraSettings(this.ui.viewerExifStrip, cameraSettings(data));
-
-        // Check visibility
-        const isViewerVisible = !this.ui.imageViewer.hidden;
-        this.log(`selectImage: ViewerVisible? ${isViewerVisible} ReqOpen? ${openViewer}`);
-
-        // If requested (by 2D click OR 3D active click), open fullscreen viewer
-        // Note: Legacy viewer is a 2D overlay, so it works on top of canvas nicely.
-        if (openViewer || isViewerVisible) {
-            this.log("Calling openFullscreenViewer...");
+        if (openViewer || !this.ui.imageViewer.hidden) {
             this.openFullscreenViewer(index, direction);
+            this.preloadImages(index);
         }
-
-        // Preload neighbors
-        if (openViewer || isViewerVisible) this.preloadImages(index);
     }
 
     preloadImages(index) {
-        const toPreload = [index + 1, index - 1];
-        toPreload.forEach(i => {
-            if (i >= 0 && i < this.images.length) {
-                this.preloadHighRes(i);
-            }
-        });
+        const count = this.images.length;
+        if (count < 2) return;
+        this.preloadHighRes((index + 1) % count);
+        if (count > 2) this.preloadHighRes((index + count - 1) % count);
     }
 
     photoURL(index) {
@@ -1061,10 +1046,17 @@ class App {
     }
 
     // --- Metadata Logic ---
-    updateMetadata(index) {
+    updateViewerInfo(index) {
         const name = this.images[index];
-        if (name) renderPhotoInfo(this.ui.metadataViewer, name, this.metadata[name] || {},
-            url => this.showLightPollutionMap(url));
+        const data = this.metadata[name] || {};
+        this.ui.imageCounter.textContent = `${index + 1} / ${this.images.length}`;
+        renderCameraSettings(this.ui.viewerExifStrip, cameraSettings(data));
+        renderPhotoInfo(this.ui.metadataViewer, name, data, url => this.showLightPollutionMap(url));
+        if (!this.thumbnailsCreated) {
+            this.createThumbSelector();
+            this.thumbnailsCreated = true;
+        }
+        this.updateThumbSelector(index);
     }
 
     toggleMetadata() {
@@ -1152,13 +1144,15 @@ class App {
             }
         }
 
+        if (index !== this.currentIndex) return;
+        const hideArrows = this.isSlideshowActive || this.images.length < 2 || this.viewState.is('detail');
+        this.ui.leftArrow.hidden = this.ui.rightArrow.hidden = hideArrows;
         if (this.mode === '3D') {
             const isDetail = this.viewState.getState() === 'detail';
 
             if (isDetail) {
                 this.activateImmersiveViewer(index);
-                this.updateMetadata(index);
-                this.updateThumbSelector(index);
+                this.updateViewerInfo(index);
                 return;
             }
 
@@ -1177,7 +1171,7 @@ class App {
             if (this.viewState.getState() !== 'preview') {
                 this.viewState.transition('preview');
             }
-            this.view3d.enterLineView(index);
+            if (this.view3d.layout !== 'LINE') this.view3d.enterLineView(index);
             // Hide Global Top Controls to prevent overlap
             if (this.ui.controlsContainer) {
                 this.ui.controlsContainer.style.opacity = '0';
@@ -1202,16 +1196,9 @@ class App {
                 zoomBtn.title = 'Magnify';
             }
 
-            // Metadata & Thumbs
-            this.updateMetadata(index);
-            if (!this.thumbnailsCreated) { this.createThumbSelector(); this.thumbnailsCreated = true; }
-            this.updateThumbSelector(index);
+            this.updateViewerInfo(index);
 
         } else {
-            // 2D Mode -> Use Legacy Viewer for PREVIEW (Restores Navigation)
-            // The unified Immersive Viewer (Iframe) is only used when MAGNIFIED in 2D.
-            // This restores the "transition between images" capability using the global arrows.
-
             // Ensure 3D is hidden/paused
             this.view3d.pauseRendering();
 
@@ -1235,15 +1222,6 @@ class App {
             // Override Cursor
             this.ui.imageViewer.style.cursor = 'auto';
 
-            // Metadata & Thumbs
-            this.updateMetadata(index);
-            if (!this.thumbnailsCreated) { this.createThumbSelector(); this.thumbnailsCreated = true; }
-            this.updateThumbSelector(index);
-
-            // RESTORE ARROWS for Navigation
-            this.ui.leftArrow.hidden = false;
-            this.ui.rightArrow.hidden = false;
-
             // Zoom Button -> "Magnify"
             const zoomBtn = document.getElementById('zoomBtn');
             if (zoomBtn) {
@@ -1266,16 +1244,49 @@ class App {
             const g2d = document.getElementById('gallery-2d');
             if (g2d) g2d.style.display = 'none';
 
-            // Mount the Image (Legacy Way)
             this.mountActiveImage(index, direction);
         }
     }
 
-    mountActiveImage(index, direction = 0) {
-        this.log(`mountActiveImage called for Idx:${index}`);
+    async mountActiveImage(index, direction = 0) {
         const container = this.ui.fullImageContainer;
+        const oldImg = container.querySelector('img.active');
+        const src = this.photoURL(index);
+        // Keep the outgoing image in place until its replacement can be drawn.
+        // A later request (or closing the viewer) invalidates this one.
+        this.pendingImage = null;
+        container.querySelector('.loader')?.remove();
+        if (!oldImg) this.updateViewerInfo(index);
+        if (oldImg?.dataset.source === src) return;
 
-        // --- 1. CLEANUP & UI RESET ---
+        const newImg = this.pendingImage = new Image();
+        newImg.dataset.source = src;
+        const loader = document.createElement('div');
+        loader.className = 'loader';
+        const loaderTimeout = setTimeout(() => {
+            if (this.pendingImage === newImg) container.appendChild(loader);
+        }, 500);
+        newImg.src = src;
+        try {
+            await newImg.decode();
+        } catch {
+            if (this.pendingImage !== newImg) return;
+            // If the original is unavailable, retain a usable preview.
+            newImg.src = `./thumbs/${encodeURIComponent(this.images[index])}.jpg`;
+            try {
+                await newImg.decode();
+            } catch {
+                if (this.pendingImage !== newImg) return;
+                newImg.alt = 'Preview Unavailable';
+            }
+        } finally {
+            clearTimeout(loaderTimeout);
+            loader.remove();
+        }
+        if (this.pendingImage !== newImg) return;
+        this.pendingImage = null;
+        container.querySelector('.input-overlay')?.remove();
+
         const zoomBtn = document.getElementById('zoomBtn');
         if (zoomBtn) {
             const iconZoom = zoomBtn.querySelector('.icon-zoom');
@@ -1285,33 +1296,9 @@ class App {
             zoomBtn.title = 'Use Scroll Wheel or Pinch to Zoom';
         }
 
-        const oldImg = container.querySelector('img.active');
-        const oldOverlay = container.querySelector('.input-overlay');
-
-        if (oldOverlay) oldOverlay.remove();
-
-        // Handle Old Image Exit
-        if (oldImg) {
-            oldImg.classList.remove('active');
-            oldImg.style.zIndex = '0';
-
-            if (direction !== 0) {
-                const exitX = direction > 0 ? '-100%' : '100%';
-                oldImg.style.transition = 'transform 0.4s ease-in-out, opacity 0.4s ease';
-                oldImg.style.transform = `translate(${exitX}, 0) scale(1)`;
-                oldImg.style.opacity = '0.5';
-            } else {
-                oldImg.style.opacity = 0;
-            }
-            setTimeout(() => { if (oldImg.parentElement) oldImg.remove(); }, 500);
-        }
-
-        // --- 2. SETUP NEW VISUALS ---
-        const newImg = document.createElement('img');
         newImg.className = 'active';
 
         Object.assign(newImg.style, {
-            opacity: '0',
             position: 'absolute',
             maxWidth: '100%',
             maxHeight: '100%',
@@ -1326,14 +1313,7 @@ class App {
             transition: 'none'
         });
 
-        if (direction !== 0) {
-            const enterX = direction > 0 ? '100%' : '-100%';
-            newImg.style.transform = `translate(${enterX}, 0) scale(1)`;
-        } else {
-            newImg.style.transform = 'translate(0, 0) scale(1)';
-        }
-
-        // --- 3. SETUP INPUT OVERLAY ---
+        // Capture pan and zoom separately from the sliding images.
         const overlay = document.createElement('div');
         overlay.className = 'input-overlay';
         Object.assign(overlay.style, {
@@ -1347,14 +1327,12 @@ class App {
             touchAction: 'none'
         });
 
-        // --- 4. STATE VARIABLES ---
         let zoomLevel = 1;
         let pannedX = 0;
         let pannedY = 0;
         let isDragging = false;
         let startX = 0, startY = 0;
 
-        // --- 5. TRANSFORM LOGIC ---
         const clamp = (val, min, max) => Math.min(Math.max(val, min), max);
 
         const updateTransform = (animate = false) => {
@@ -1405,7 +1383,6 @@ class App {
         container.isZoomed = () => zoomLevel > 1;
 
 
-        // --- 6. EVENT LISTENERS (On Overlay) ---
         overlay.onwheel = (e) => {
             e.preventDefault();
             const delta = -Math.sign(e.deltaY) * 0.2;
@@ -1536,39 +1513,9 @@ class App {
             }
         });
 
-        // --- 7. LOAD HANDLING ---
-        let loader = null;
-        const loaderTimeout = setTimeout(() => {
-            loader = document.createElement('div');
-            loader.className = 'loader';
-            container.appendChild(loader);
-        }, 500);
-
-        newImg.onload = () => {
-            clearTimeout(loaderTimeout);
-            if (loader && loader.parentNode) loader.parentNode.removeChild(loader);
-
-            newImg.getBoundingClientRect();
-
-            requestAnimationFrame(() => {
-                newImg.style.transition = 'transform 0.4s ease-out, opacity 0.4s ease';
-                newImg.style.opacity = '1';
-                newImg.style.transform = 'translate(0, 0) scale(1)';
-            });
-
-            if (!this.thumbnailsCreated) {
-                this.createThumbSelector();
-                this.thumbnailsCreated = true;
-            }
-            this.updateThumbSelector(index);
-        };
-
-        // --- 8. MOUNT & SET SRC ---
-        container.appendChild(newImg);
-        container.appendChild(overlay);
-
-        // Datasaver Logic
-        newImg.src = this.photoURL(index);
+        if (oldImg) this.updateViewerInfo(index);
+        container.append(newImg, overlay);
+        slideImages(oldImg, newImg, direction, this.view3d.reducedMotion);
     }
 
     toggleMagnifier() {
@@ -1766,8 +1713,11 @@ class App {
             }
         }
 
+        this.pendingImage = null;
         if (this.ui.fullImageContainer) {
             this.ui.fullImageContainer.innerHTML = '';
+            this.ui.fullImageContainer.isZoomed = null;
+            this.ui.fullImageContainer.toggleZoom = null;
             this.ui.fullImageContainer.style.display = 'none';
         }
 
@@ -1866,7 +1816,7 @@ class App {
         thumbs.forEach(t => t.classList.remove('active'));
         if (thumbs[index]) {
             thumbs[index].classList.add('active');
-            thumbs[index].scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+            thumbs[index].scrollIntoView({ behavior: this.view3d.reducedMotion ? 'instant' : 'smooth', block: 'nearest', inline: 'center' });
         }
     }
 

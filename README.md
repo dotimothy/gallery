@@ -80,7 +80,7 @@ Here's how to operate the gallery:
 ### Fullscreen Viewer
 When an image is selected:
 *   **Zoom & Pan**: Mouse scroll or pinch to zoom. Drag to pan. Double-click to reset.
-*   **Navigation**: Use the bottom thumbnail strip, or press arrow keys `←` / `→`. 
+*   **Navigation** works with the on-screen arrows, `←` and `→`, the thumbnail strip, or a horizontal swipe on mobile. Photos slide in the direction of travel, including when the slideshow loops. Enable reduced motion for instant changes.
 *   **Metadata**: Click `i` or the **Info** button to see EXIF data (Date, Camera, ISO, Location, etc.).
 *   **Exit**: Click `✖️` or press `Esc` to return to the gallery.
 

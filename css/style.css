@@ -486,6 +486,7 @@ body:has(.changing-layout) :is(#exhibit-guide, #museum-hint, #gallery-dock) {
 
 #full-image-container {
     grid-row: 1;
+    isolation: isolate;
     position: relative;
     min-height: 0;
     min-width: 0;
@@ -608,6 +609,10 @@ body:has(.changing-layout) :is(#exhibit-guide, #museum-hint, #gallery-dock) {
     font-size: 0.75rem;
     letter-spacing: 0.08em;
     text-align: center;
+}
+
+#full-image-container .loader {
+    z-index: 11;
 }
 
 /* Loader */
@@ -874,15 +879,12 @@ body:has(.changing-layout) :is(#exhibit-guide, #museum-hint, #gallery-dock) {
     position: fixed;
     top: 50%;
     transform: translateY(-50%);
-    font-size: 4em;
-    opacity: 0.3;
-    transition: opacity 0.2s;
-    z-index: 210;
-    /* Above viewer (50) and controls (200) */
+    z-index: 2;
+    opacity: 0.75;
 }
 
 .nav-arrow:hover {
-    opacity: 0.8;
+    opacity: 1;
 }
 
 #leftArrow {
@@ -1487,7 +1489,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
     text-shadow: 0 2px 12px #000;
 }
 
-#previous-exhibit, #next-exhibit {
+#previous-exhibit, #next-exhibit, .nav-arrow:not([hidden]) {
     display: grid;
     place-items: center;
     width: 50px;
@@ -1495,10 +1497,10 @@ input[type="range"]::-webkit-slider-thumb:hover {
     border: 1px solid #ffffff78;
     border-radius: 50%;
     background: #060e1855;
-    transition: color 180ms, background 180ms;
+    transition: color 180ms, background 180ms, opacity 180ms;
 }
 
-#previous-exhibit:hover, #next-exhibit:hover {
+#previous-exhibit:hover, #next-exhibit:hover, .nav-arrow:hover {
     color: #141720;
     background: #fff;
 }

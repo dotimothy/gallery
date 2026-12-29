@@ -1,4 +1,4 @@
-import { View3D } from './view3d.js?v=14';
+import { View3D } from './view3d.js?v=15';
 import { shapePositions } from './shapes.js';
 
 // Share WebGL setup, the bounded texture queue and gallery callbacks with desktop.
@@ -47,6 +47,7 @@ export class MobileView3D extends View3D {
     applyArrangement() {
         const count = this.frames.length;
         const shape = this.useShape && shapePositions(this.shapeEmoji, count, 1);
+        this.orbitTween?.kill();
         this.orbit.identity();
         this.velocity.set(0, 0);
         this.zoom = 1;
@@ -70,14 +71,6 @@ export class MobileView3D extends View3D {
         this.camera.position.z = this.gridDepth;
         this.camera.updateProjectionMatrix();
         this.requestRender();
-    }
-
-    centerOrbit(index) {
-        this.currentIndex = index;
-        this.velocity.set(0, 0);
-        if (!this.useShape) {
-            this.orbit.setFromUnitVectors(this.frames[index].userData.anchor, new THREE.Vector3(0, 0, 1));
-        }
     }
 
     positionCards() {
@@ -110,6 +103,7 @@ export class MobileView3D extends View3D {
     }
 
     enterLineView(index) {
+        this.orbitTween?.kill();
         this.layout = 'LINE';
         this.currentIndex = index;
         this.velocity.set(0, 0);
@@ -146,6 +140,7 @@ export class MobileView3D extends View3D {
         let start, moved, pinch;
         canvas.addEventListener('pointerdown', event => {
             if (event.button !== 0) return;
+            this.orbitTween?.kill();
             canvas.setPointerCapture(event.pointerId);
             pointers.set(event.pointerId, event);
             this.isDragging = true;

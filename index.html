@@ -12,7 +12,7 @@
     <!-- App CSS -->
     <link rel="preload" href="css/fonts/roboto-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="css/fonts/roboto.css">
-    <link rel="stylesheet" href="css/style.css?v=15">
+    <link rel="stylesheet" href="css/style.css?v=16">
 </head>
 
 <body>
@@ -214,10 +214,6 @@
         </div>
     </div>
 
-    <!-- Navigation Hints / Arrows (Moved to root to ensure correct Z-Index stacking over viewer) -->
-    <button id="leftArrow" class="nav-arrow" aria-label="Previous Image">❮</button>
-    <button id="rightArrow" class="nav-arrow" aria-label="Next Image">❯</button>
-
     <div id="gallery-stage">
         <div id="gallery-3d"></div>
         <div id="gallery-2d"></div>
@@ -225,8 +221,16 @@
 
     <!-- 2D Fullscreen Viewer Overlay (classic behavior) -->
     <div id="imageViewer" hidden role="dialog" aria-modal="true" aria-label="Image Viewer" aria-describedby="image-counter" tabindex="-1">
-        <!-- Controls Container -->
-        <!-- Controls Container -->
+        <button id="leftArrow" class="nav-arrow" aria-label="Previous Image" hidden>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M20 12H4m7-7-7 7 7 7" />
+            </svg>
+        </button>
+        <button id="rightArrow" class="nav-arrow" aria-label="Next Image" hidden>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M4 12h16m-7-7 7 7-7 7" />
+            </svg>
+        </button>
         <div id="viewer-controls-container">
             <div class="gallery-toolbar">
                 <button id="exitViewer" title="Close Viewer" aria-label="Close Viewer">
@@ -327,7 +331,7 @@
     </div>
 
     <!-- App JS -->
-    <script type="module" src="js/app.js?v=18"></script>
+    <script type="module" src="js/app.js?v=19"></script>
 </body>
 
 </html>

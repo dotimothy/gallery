@@ -1,4 +1,4 @@
-import { View3D } from './view3d.js?v=14';
+import { View3D } from './view3d.js?v=15';
 import { shapePositions } from './shapes.js';
 import { exhibitDetails, renderCameraSettings } from './photoMetadata.js?v=2';
 import { distanceOnRing, galleryPath, photoSize } from './exhibition.js';
@@ -120,6 +120,7 @@ export class DesktopView3D extends View3D {
     applyArrangement() {
         const count = this.frames.length;
         const shape = this.useShape && shapePositions(this.shapeEmoji, count, 1);
+        this.orbitTween?.kill();
         this.orbit.identity();
         this.zoom = 1;
         this.frames.forEach(({ userData }, i) => {
@@ -134,24 +135,14 @@ export class DesktopView3D extends View3D {
         this.requestRender();
     }
 
-    centerOrbit(index) {
-        const anchor = this.frames[index]?.userData.anchor;
-        if (anchor) this.orbit.setFromUnitVectors(anchor, new THREE.Vector3(0, 0, 1));
-    }
-
     goToIndex(index, opening = false) {
         if (!this.frames[index]) return;
-        this.currentIndex = index;
         this.destination = Math.round(this.position + distanceOnRing(index, this.position, this.frames.length));
         if (this.layout === 'LINE' || this.reducedMotion || !this.didSelect) this.position = this.destination;
-        this.didSelect = true;
-        if (!opening && !this.museum && !this.useShape && this.layout !== 'LINE') {
-            this.centerOrbit(index);
-        }
+        super.goToIndex(index, opening);
         const priority = entry => Math.abs(distanceOnRing(entry.mesh.userData.index, index, this.frames.length));
         this.textureQueue.sort((a, b) => priority(a) - priority(b));
         this.updateGuide();
-        this.requestRender();
     }
 
     navigate(index) {
@@ -245,6 +236,7 @@ export class DesktopView3D extends View3D {
     }
 
     enterLineView(index) {
+        this.orbitTween?.kill();
         this.layout = 'LINE';
         this.currentIndex = index;
         this.velocity.set(0, 0);
@@ -300,6 +292,7 @@ export class DesktopView3D extends View3D {
         let start, last, releaseSpeed = 0;
         canvas.addEventListener('pointerdown', e => {
             if (e.button !== 0) return;
+            this.orbitTween?.kill();
             canvas.setPointerCapture(e.pointerId);
             setPointer(e);
             start = last = e;
@@ -400,7 +393,7 @@ export class DesktopView3D extends View3D {
                     this.rotate(this.velocity.x * dt, this.velocity.y * dt);
                     this.velocity.multiplyScalar(Math.exp(-4.8 * dt));
                     moving = true;
-                } else if (!this.useShape && this.hovered === null && performance.now() < this.idleUntil) {
+                } else if (!this.useShape && !this.orbitTween?.isActive() && this.hovered === null && performance.now() < this.idleUntil) {
                     this.rotate(0.035 * dt, 0);
                     moving = true;
                 }

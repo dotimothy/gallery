@@ -20,6 +20,7 @@ metadataDir = './metadata'
 metadataJSON = './metadata/metadata.json'
 
 imgNames = []
+sourceFiles = {}
 
 def _convert_to_degrees(value):
     d = float(value.values[0].numerator) / value.values[0].denominator
@@ -45,12 +46,11 @@ def get_gps_coordinates(tags):
     return None
 
 def process_thumbnail(args):
-    name, quality, size = args
+    name, quality, size, fullPath = args
     thumbPath = f'./{thumbDir}/{name}.jpg'
-    fullPath = f'{fullDir}/{name}.jpg'
 
-    if os.path.exists(thumbPath):
-        return # Skip if exists (or we could add a force flag)
+    if os.path.exists(thumbPath) and os.path.getmtime(thumbPath) >= os.path.getmtime(fullPath):
+        return
 
     try:
         from PIL import ImageOps
@@ -69,7 +69,7 @@ def getThumbs(quality=85, check=False, size=(1200, 900)):
     for name in imgNames:
         thumbPath = f'./{thumbDir}/{name}.jpg'
         if not check or not os.path.exists(thumbPath):
-            tasks.append((name, quality, size))
+            tasks.append((name, quality, size, os.path.join(fullDir, sourceFiles[name])))
     
     if not tasks:
         return
@@ -81,8 +81,8 @@ def getThumbs(quality=85, check=False, size=(1200, 900)):
 def getFileSize(filePath):
     return os.stat(filePath).st_size
 
-def process_metadata(name):
-    fullPath = f'{fullDir}/{name}.jpg'
+def process_metadata(args):
+    name, fullPath = args
     metadata = {}
     
     try:
@@ -143,7 +143,7 @@ def getMetadatas(check=False):
     for name in imgNames:
         # If check is True, only process missing ones
         if not check or name not in all_metadata or "Error" in all_metadata.get(name, {}):
-            tasks.append(name)
+            tasks.append((name, os.path.join(fullDir, sourceFiles[name])))
 
     if tasks:
         with Pool(cpu_count()) as pool:
@@ -152,6 +152,18 @@ def getMetadatas(check=False):
         for name, meta in results:
             all_metadata[name] = meta
     
+    if os.path.isfile('captions.json'):
+        with open('captions.json', encoding='utf-8') as f:
+            captions = json.load(f)
+        for name in imgNames:
+            for key in ('title', 'subtitle'):
+                value = captions.get(name, {}).get(key)
+                if isinstance(value, str) and value.strip():
+                    all_metadata[name][key] = value.strip()
+
+    for name in imgNames:
+        if sourceFiles[name] != name + '.jpg':
+            all_metadata[name]['sourceFile'] = sourceFiles[name]
     all_metadata['image_order'] = imgNames
 
     with open(metadataJSON, 'w') as metadataFile:
@@ -160,7 +172,7 @@ def getMetadatas(check=False):
 def createSampleImages(N=25, size=(4000, 3000), quality=85):
     q = int(max(1, min(quality, 100)))
     if not os.path.exists(fullDir): os.mkdir(fullDir)
-    
+
     for i in tqdm(range(N), desc="Creating Sample Images"):
         sample = np.zeros(size[::-1], np.uint8)
         cv.putText(sample, str(i), (size[0]//2, size[1]//2), cv.FONT_HERSHEY_SIMPLEX, 10, 255, 20, cv.LINE_AA)
@@ -168,10 +180,29 @@ def createSampleImages(N=25, size=(4000, 3000), quality=85):
         sample = cv.copyMakeBorder(sample, 75, 75, 75, 75, cv.BORDER_CONSTANT, None, value=0)
         cv.imwrite(f'{fullDir}/{i}.jpg', sample, [cv.IMWRITE_JPEG_QUALITY, q, cv.IMWRITE_JPEG_PROGRESSIVE, 1])
 
+
+def package_site(destination):
+    # Package only the current collection and its thumbnails.
+    os.makedirs(destination, exist_ok=True)
+    for filename in ('index.html', 'immersive.html', 'license.html', 'LICENSE'):
+        shutil.copy2(filename, destination)
+    for directory in ('css', 'js'):
+        shutil.copytree(directory, os.path.join(destination, directory))
+    os.makedirs(os.path.join(destination, metadataDir), exist_ok=True)
+    shutil.copy2(metadataJSON, os.path.join(destination, metadataJSON))
+    for directory in (fullDir, thumbDir):
+        target = os.path.join(destination, directory)
+        os.makedirs(target, exist_ok=True)
+        for name in imgNames:
+            filename = sourceFiles[name] if directory == fullDir else name + '.jpg'
+            shutil.copy2(os.path.join(directory, filename), target)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Prepare site images and metadata.')
     parser.add_argument('-n', '--number', type=int, default=25, help='Number of sample images.')
     parser.add_argument('-q', '--quality', type=int, default=85, help='Quality (1-100).')
+    parser.add_argument('--dist', metavar='DIRECTORY', help='Package the site in an empty directory.')
     args = parser.parse_args()
 
     # Setup Stats
@@ -182,32 +213,20 @@ if __name__ == '__main__':
     for d in [fullDir, thumbDir, metadataDir]:
         if not os.path.exists(d): os.mkdir(d)
 
-    # Check for empty fulls
-    if len(os.listdir(fullDir)) == 0:
-        print(f'No images found. Creating {args.number} sample images...')
+    if not os.listdir(fullDir):
         createSampleImages(N=args.number, quality=args.quality)
 
     print('Processing existing images...')
 
-    # 1. CLEANUP & SORTING
-    # This part is fast enough to stay single-threaded usually
-    processable_files = []
-    for file in os.listdir(fullDir):
-        name, ext = os.path.splitext(file)
-        ext = ext.lower()
-        if ext in ['.jpeg', '.jpg']:
-             # normalize ext
-            if file.endswith('.JPG'):
-                new_file = name + '.jpg'
-                if file != new_file: 
-                    os.rename(os.path.join(fullDir, file), os.path.join(fullDir, new_file))
-                file = new_file
-            processable_files.append(file)
-            
-    # Sort by Date Taken
+    # Keep camera filenames untouched. Only generated thumbnails use a uniform extension.
     image_files_for_sorting = []
-    for file in processable_files:
-        name_without_ext = os.path.splitext(file)[0]
+    for file in os.listdir(fullDir):
+        name_without_ext, ext = os.path.splitext(file)
+        if ext.lower() not in ('.jpg', '.jpeg'):
+            continue
+        if name_without_ext in sourceFiles:
+            raise ValueError(f'Duplicate photograph name: {name_without_ext}')
+        sourceFiles[name_without_ext] = file
         full_path = os.path.join(fullDir, file)
         exif_date_time = None
         try:
@@ -234,7 +253,9 @@ if __name__ == '__main__':
     # 3. METADATA
     t1 = time.time()
     print('Extracting metadata...')
-    getMetadatas(check=False)
+    getMetadatas()
+    if args.dist:
+        package_site(args.dist)
     stats['metadata_time'] = time.time() - t1
 
     stats['total_time'] = time.time() - start_time

@@ -19,11 +19,9 @@ DIST_DIR = _site
 build: $(VENV)
 	$(PYTHON) prepareSite.py -n 25 -q 85
 
-dist: build
+dist: $(VENV)
 	rm -rf $(DIST_DIR)
-	mkdir -p $(DIST_DIR)
-	cp index.html immersive.html license.html LICENSE $(DIST_DIR)/
-	cp -r css js fulls metadata thumbs $(DIST_DIR)/
+	$(PYTHON) prepareSite.py -n 25 -q 85 --dist $(DIST_DIR)
 
 install: $(VENV)
 

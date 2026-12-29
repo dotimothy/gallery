@@ -20,7 +20,7 @@ export class SettingsManager {
             sensitivity: 5.0       // 1.0 - 10.0
         };
 
-        this.defaults = isMobile ? mobileDefaults : desktopDefaults;
+        this.defaults = { museumTheme: 'aurora', ...(isMobile ? mobileDefaults : desktopDefaults) };
         this.settings = { ...this.defaults };
 
         // Debug

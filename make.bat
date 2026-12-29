@@ -33,18 +33,9 @@ goto :eof
 
 :dist
 if not exist %VENV% call :install
-call :build
 if exist %DIST_DIR% rd /s /q %DIST_DIR%
-mkdir %DIST_DIR%
-copy index.html %DIST_DIR%\ >nul
-copy immersive.html %DIST_DIR%\ >nul
-copy license.html %DIST_DIR%\ >nul
-copy LICENSE %DIST_DIR%\ >nul
-xcopy css %DIST_DIR%\css\ /S /E /I /Y >nul
-xcopy js %DIST_DIR%\js\ /S /E /I /Y >nul
-xcopy fulls %DIST_DIR%\fulls\ /S /E /I /Y >nul
-xcopy metadata %DIST_DIR%\metadata\ /S /E /I /Y >nul
-xcopy thumbs %DIST_DIR%\thumbs\ /S /E /I /Y >nul
+%PYTHON% prepareSite.py -n 25 -q 85 --dist %DIST_DIR%
+if errorlevel 1 exit /b 1
 echo Distribution prepared in %DIST_DIR%
 goto :eof
 

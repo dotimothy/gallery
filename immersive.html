@@ -7,7 +7,7 @@
     <title>Immersive Viewer</title>
     <link rel="icon"
         href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🖼️</text></svg>">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="stylesheet" href="css/fonts/roboto.css">
     <style>
         :root {
             --bg-color: #000000;
@@ -22,12 +22,16 @@
             overflow: hidden;
             width: 100vw;
             height: 100vh;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-family: 'Roboto', sans-serif;
             color: var(--text);
             touch-action: none;
             user-select: none;
             /* Prevents overscroll bounce on Mac/iOS */
             overscroll-behavior: none;
+        }
+
+        button, input {
+            font-family: inherit;
         }
 
         /* --- Canvas/Image Area --- */
@@ -263,6 +267,13 @@
             transform: translateX(0);
         }
 
+        #metadata-panel h2 {
+            font-size: 19px;
+            font-weight: 300;
+            overflow-wrap: anywhere;
+            margin: 0 0 8px;
+        }
+
         .meta-row {
             display: flex;
             justify-content: space-between;
@@ -280,7 +291,6 @@
         .meta-label {
             color: rgba(255, 255, 255, 0.45);
             font-weight: 400;
-            text-transform: uppercase;
             font-size: 10px;
             letter-spacing: 0.5px;
         }
@@ -374,23 +384,23 @@
     <div id="empty-state">
         <div class="upload-box" id="drop-zone">
             <h2 style="margin: 0 0 10px 0; font-weight: 300;">Viewer</h2>
-            <p style="color: #666; font-size: 0.9rem; margin-bottom: 15px;">Drag image, paste URL, or select file</p>
+            <p style="color: #666; font-size: 0.9rem; margin-bottom: 15px;">Drag Image, Paste URL, or Select File</p>
 
             <div id="url-input-container">
                 <input type="text" id="url-input" placeholder="https://example.com/image.jpg">
                 <button class="btn-load" id="btn-load-url">Load</button>
             </div>
 
-            <div style="margin: 15px 0; color: #444; font-size: 0.8rem;">— OR —</div>
+            <div style="margin: 15px 0; color: #444; font-size: 0.8rem;">— Or —</div>
 
             <input type="file" id="file-input" accept="image/*" style="display: none">
             <button class="btn-upload" onclick="document.getElementById('file-input').click()">Open File</button>
         </div>
     </div>
 
-    <div id="map-overlay" onclick="hideMap()">
+    <div id="map-overlay">
         <div class="map-modal" onclick="event.stopPropagation()">
-            <button class="btn-close-map" onclick="hideMap()">
+            <button class="btn-close-map">
                 <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
                     <path
                         d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
@@ -406,7 +416,7 @@
     </div>
 
     <div id="hud">
-        <div class="info-panel" id="info-text">WAITING</div>
+        <div class="info-panel" id="info-text">Waiting</div>
         <div class="toolbar">
             <button class="icon-btn" id="btn-reset" title="Reset (R)">
                 <svg viewBox="0 0 24 24">
@@ -447,7 +457,9 @@
         </div>
     </div>
 
-    <script>
+    <script type="module">
+        import { renderPhotoInfo } from './js/photoMetadata.js?v=2';
+
         const CONFIG = {
             minScale: 0.05,
             maxScale: 100,
@@ -765,122 +777,18 @@
         }
 
         let metadataCache = null;
-        async function fetchMetadata(imageName) {
-            if (!imageName) return;
+        async function fetchMetadata(src) {
+            const panel = document.getElementById('metadata-panel');
             try {
+                const name = decodeURIComponent(src.split('/').pop()).replace(/\.jpe?g$/i, '');
                 if (!metadataCache) {
                     const response = await fetch('./metadata/metadata.json');
                     metadataCache = await response.json();
                 }
-                // Extract the key (filename without extension) from the path
-                // e.g. "./fulls/6.jpg" -> "6"
-                const key = imageName.split('/').pop().replace('.jpg', '');
-                const info = metadataCache[key] || {};
-
-                // Store the original source for the display header
-                info._originalSrc = imageName;
-
-                renderMetadata(info);
-            } catch (e) {
-                console.error("Error loading metadata", e);
-                renderMetadata({ _originalSrc: imageName });
+                renderPhotoInfo(panel, name, metadataCache[name] || {}, showMap);
+            } catch {
+                panel.textContent = 'No Metadata Available';
             }
-        }
-
-        function renderMetadata(info) {
-            const panel = document.getElementById('metadata-panel');
-
-            // Formatting helpers matching app.js
-            const safeEval = (s) => { try { return eval(s); } catch { return s; } };
-
-            const exifToDate = (ts) => {
-                if (!ts) return 'N/A';
-                try {
-                    const [d, t] = ts.split(' ');
-                    const date = new Date(d.replace(/:/g, '/') + ' ' + t);
-                    return isNaN(date) ? 'N/A' : date.toLocaleDateString('en-US', {
-                        year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit'
-                    });
-                } catch (e) { return 'N/A'; }
-            };
-
-            const convertDegrees = (valStr) => {
-                const matches = valStr.match(/(\d+\s*\/\s*\d+|\d+(\.\d+)?)/g);
-                if (!matches || matches.length < 3) return NaN;
-                const parts = matches.map(s => {
-                    if (s.includes('/')) {
-                        const [n, d] = s.split('/').map(Number);
-                        return n / d;
-                    }
-                    return Number(s);
-                });
-                return parts[0] + (parts[1] / 60) + (parts[2] / 3600);
-            };
-
-            const getGPSData = (d) => {
-                const lat = d['GPS GPSLatitude'], latRef = d['GPS GPSLatitudeRef'];
-                const lon = d['GPS GPSLongitude'], lonRef = d['GPS GPSLongitudeRef'];
-                if (lat && latRef && lon && lonRef) {
-                    let layout = convertDegrees(lat);
-                    if (latRef === 'S') layout *= -1;
-                    let long = convertDegrees(lon);
-                    if (lonRef === 'W') long *= -1;
-                    if (!isNaN(layout) && !isNaN(long)) {
-                        return {
-                            display: `${layout.toFixed(4)}, ${long.toFixed(4)}`,
-                            lat: layout.toFixed(4),
-                            lon: long.toFixed(4),
-                            url: `https://timothydo.me/astronomy/lightpollution/?lat=${layout.toFixed(4)}&lon=${long.toFixed(4)}`
-                        };
-                    }
-                }
-                return null;
-            };
-
-            const w = info['Image Width'] || 'N/A';
-            const h = info['Image Height'] || 'N/A';
-            const mp = (w !== 'N/A' && h !== 'N/A') ? (w * h / 1000000).toFixed(1) + ' MP' : 'N/A';
-            const size = info['File Size'] ? (info['File Size'] / (1000 * 1000)).toFixed(2) + ' MB' : 'N/A';
-            const model = info['Image Model'] || 'N/A';
-            const iso = info['EXIF ISOSpeedRatings'] ? safeEval(info['EXIF ISOSpeedRatings']) : 'N/A';
-            const f = info['EXIF FNumber'] ? 'f/' + safeEval(info['EXIF FNumber']) : 'N/A';
-            const focal = info['EXIF FocalLength'] ? safeEval(info['EXIF FocalLength']) + 'mm' : 'N/A';
-            const expRaw = info['EXIF ExposureTime'] ? safeEval(info['EXIF ExposureTime']) : 'N/A';
-            const exp = (typeof expRaw === 'number' && expRaw < 0.1 && expRaw > 0) ? `1/${Math.round(1 / expRaw)}s` : (expRaw === 'N/A' ? 'N/A' : expRaw + 's');
-            const date = exifToDate(info['Image DateTime']);
-            const gpsData = getGPSData(info);
-            const gpsDisplay = gpsData ? `<a href="#" onclick="showMap('${gpsData.url}'); return false;" class="meta-link">${gpsData.display}</a>` : 'N/A';
-
-            // Extract filename for the header
-            const fileName = info._originalSrc ? info._originalSrc.split('/').pop() : 'Direct Upload';
-
-            const displayFields = [
-                { label: 'Capture Date', value: date },
-                { label: 'Coordinates', value: gpsDisplay },
-                { label: 'Camera', value: model },
-                { label: 'Resolution', value: (w !== 'N/A') ? `${w} x ${h} (${mp})` : 'N/A' },
-                { label: 'Exposure', value: exp },
-                { label: 'Aperture', value: f },
-                { label: 'ISO', value: iso },
-                { label: 'Focal', value: focal },
-                { label: 'File Size', value: size }
-            ];
-
-            panel.innerHTML = `
-                <div style="margin-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px;">
-                    <div style="font-size: 10px; color: rgba(255,255,255,0.3); text-transform: uppercase; letter-spacing: 1px;">Filename</div>
-                    <div style="font-size: 14px; color: white; word-break: break-all;">${fileName}</div>
-                </div>
-                <h3 style="margin:15px 0 10px 0; font-weight:300; font-size:14px; letter-spacing:1px; color:rgba(255,255,255,0.5);">IMAGE INFO</h3>
-            `;
-
-            displayFields.forEach(f => {
-                const row = document.createElement('div');
-                row.className = 'meta-row';
-                const val = (f.value === null || f.value === undefined || f.value === '' || String(f.value).includes('undefined')) ? 'N/A' : f.value;
-                row.innerHTML = `<span class="meta-label">${f.label}</span><span class="meta-value">${val}</span>`;
-                panel.appendChild(row);
-            });
         }
 
         function toggleMetadata() {
@@ -905,6 +813,8 @@
             }, 300);
         }
 
+        document.getElementById('map-overlay').onclick = hideMap;
+        document.querySelector('.btn-close-map').onclick = hideMap;
         init();
     </script>
 </body>

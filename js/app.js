@@ -1,12 +1,18 @@
+import { cameraSettings, renderCameraSettings, renderPhotoInfo } from './photoMetadata.js?v=2';
 
-import { View3D } from './view3d.js?v=8';
-import { View2D } from './view2d.js?v=2';
-import { SettingsManager } from './settings.js';
-import { ViewStateManager } from './ViewStateManager.js';
+import { addAurora } from './aurora.js?v=2';
+import { setGalleryIcon } from './galleryIcon.js';
+import { gridPoses, scenePoses } from './layoutTransition.js';
+import { DesktopView3D } from './desktopView3d.js?v=6';
+import { MobileView3D } from './mobileView3d.js?v=6';
+import { View2D } from './view2d.js?v=5';
+import { SettingsManager } from './settings.js?v=3';
+import { ViewStateManager } from './ViewStateManager.js?v=2';
 import { TouchManager } from './TouchManager.js';
 
 class App {
     constructor() {
+        setGalleryIcon();
         const params = new URLSearchParams(window.location.search);
         this.mode = params.get('mode') === '2d' || params.has('gallery') ? '2D' : '3D';
         this.currentIndex = 0;
@@ -33,6 +39,7 @@ class App {
         // Elements
         this.ui = {
             title: document.getElementById('title'),
+            stage: document.getElementById('gallery-stage'),
             layoutButtons: document.querySelectorAll('#layout-switch button'),
             sphereHint: document.getElementById('sphere-hint'),
             footer: document.getElementById('gallery-footer'),
@@ -69,7 +76,18 @@ class App {
         };
 
         // Initialize Views
-        this.view3d = new View3D(document.getElementById('gallery-3d'));
+        const CanvasView = this.isMobile || matchMedia('(pointer: coarse), (max-width: 600px)').matches
+            ? MobileView3D : DesktopView3D;
+        this.view3d = new CanvasView(document.getElementById('gallery-3d'), this.ui.stage);
+        this.desktop = CanvasView === DesktopView3D;
+        if (this.desktop) {
+            document.body.classList.add('desktop-gallery');
+            document.querySelector('[data-scene="orbit"]').hidden = false;
+            document.querySelector('[data-scene="museum"] span').textContent = 'Museum';
+            this.view3d.onNavigate = index => this.selectImage(index);
+            document.querySelector('#set-sensitivity').previousElementSibling.textContent = 'Drag Sensitivity';
+            this.view3d.museum = params.get('mode') === 'museum' || (params.get('mode') !== 'orbit' && !this.view3d.shapeEmoji);
+        }
         this.view2d = new View2D(this.ui.grid);
         // (Init called in loadData)
 
@@ -108,6 +126,7 @@ class App {
         // EXPLORE/DETAIL -> PREVIEW: Single image fit-to-screen (viewer)
         this.viewState.registerHook('preview', 'onEnter', (fromState) => {
             this.log(`Entering PREVIEW state from ${fromState}`);
+            this.ui.stage.classList.add('inspecting');
             this.hideFooter();
 
             // Standard Preview Initialization
@@ -118,7 +137,7 @@ class App {
             this.ui.controlsContainer.inert = true;
             if (this.mode === '2D') this.ui.grid.inert = true;
 
-            this.ui.viewerHint.textContent = this.isMobile
+            this.ui.viewerHint.textContent = this.view3d instanceof MobileView3D
                 ? 'Swipe for Next or Previous Photo'
                 : '← → Navigate · Esc Close · I Info';
             this.ui.viewerHint.hidden = false;
@@ -205,21 +224,10 @@ class App {
         // PREVIEW -> EXPLORE: Close viewer
         this.viewState.registerHook('explore', 'onEnter', (fromState) => {
             this.log('Entering EXPLORE state');
+            this.ui.stage.classList.remove('inspecting');
             this.showFooter();
             this.ui.imageViewer.classList.remove('visible');
             this.ui.imageViewer.classList.remove('transparent');
-
-            // Restore focus to last-active thumbnail when closing viewer
-            setTimeout(() => {
-                const thumbs = document.getElementsByClassName('thumb');
-                if (thumbs[this.currentIndex]) thumbs[this.currentIndex].focus();
-            }, 320); // After the 300ms visibility transition
-
-            setTimeout(() => {
-                this.ui.imageViewer.hidden = true;
-                this.ui.fullImageContainer.innerHTML = '';
-                this.ui.fullImageContainer.style.display = 'none';
-            }, 300);
 
             // Resume 3D rendering
             if (this.mode === '3D') {
@@ -246,7 +254,7 @@ class App {
         let initialIndex = 0;
         const targetImg = urlParams.get('img');
         if (targetImg) {
-            const idx = this.images.indexOf(targetImg.replace('.jpg', ''));
+            const idx = this.images.indexOf(targetImg.replace(/\.jpe?g$/i, ''));
             if (idx !== -1) initialIndex = idx;
         }
         this.selectImage(initialIndex);
@@ -292,33 +300,62 @@ class App {
         this.handleURLParams();
         this.ui.galleryDock.prepend(this.ui.loadingIndicator);
         this.ui.loadingScreen.classList.add('hidden');
-        this.preloadFullImages();
     }
 
     trackThumbnailLoading() {
-        const urls = new Set(this.images.map(name => new URL(`./thumbs/${name}.jpg`, document.baseURI).href));
+        const urls = new Set(this.images.map(name => new URL(`./thumbs/${encodeURIComponent(name)}.jpg`, document.baseURI).href));
         const total = urls.size;
         const completed = new Set();
         const failed = new Set();
-        const stats = document.getElementById('gallery-loading-stats');
-        let bytes = 0;
+        const { loadingIndicator, loadingProgress } = this.ui;
+        const percent = document.getElementById('gallery-percent');
+        const count = document.getElementById('gallery-count');
+        const data = document.getElementById('gallery-data');
+        const speed = document.getElementById('gallery-speed');
+        const formatBytes = bytes => bytes >= 1e6
+            ? `${(bytes / 1e6).toFixed(2)} MB`
+            : `${(bytes / 1e3).toFixed(1)} KB`;
 
-        const update = () => {
-            const count = completed.size;
-            const percent = total ? Math.round(100 * count / total) : 100;
-            this.ui.loadingProgress.max = total || 1;
-            this.ui.loadingProgress.value = total ? count : 1;
-            stats.textContent = `${count} / ${total} Images · ${(bytes / 1e6).toFixed(2)} MB Transferred · ${percent}%`;
-            if (failed.size) stats.textContent += ` · ${failed.size} Failed`;
+        // Measure the existing image requests without fetching thumbnails twice.
+        // Cache hits have zero transferSize. Sample recent transfers so a pause
+        // in lazy loading doesn't dilute the rate when scrolling resumes.
+        let bytes = 0;
+        const samples = [{ time: performance.now(), bytes }];
+        let timer;
+        const updateRate = () => {
+            const now = performance.now();
+            const elapsed = now - samples[0].time;
+            const delta = bytes - samples[0].bytes;
+            speed.textContent = `${formatBytes(delta * 1000 / Math.max(elapsed, 1))}/s`;
+            if (completed.size === total) return;
+            samples.push({ time: now, bytes });
+            while (samples.length > 1 && now - samples[0].time >= 1500) samples.shift();
+            if (delta) timer = setTimeout(updateRate, 250);
+            else timer = null;
         };
 
-        const observer = new PerformanceObserver(list => {
+        const observer = typeof PerformanceObserver === 'function' && new PerformanceObserver(list => {
             for (const entry of list.getEntries()) {
-                if (urls.has(entry.name)) bytes += entry.transferSize || 0;
+                if (!urls.has(entry.name) || !entry.transferSize) continue;
+                if (!timer) {
+                    samples[0] = { time: entry.startTime, bytes };
+                    timer = setTimeout(updateRate, 250);
+                }
+                bytes += entry.transferSize;
             }
-            update();
+            data.textContent = formatBytes(bytes);
         });
-        observer.observe({ entryTypes: ['resource'] });
+        if (observer) observer.observe({ entryTypes: ['resource'] });
+
+        const update = () => {
+            const done = completed.size;
+            const progress = total ? 100 * done / total : 100;
+            loadingProgress.style.setProperty('--progress', `${progress}%`);
+            loadingProgress.setAttribute('aria-valuenow', Math.floor(progress));
+            percent.textContent = `${Math.floor(progress)}%`;
+            count.textContent = `${done} / ${total} Images`;
+            if (failed.size) count.textContent += ` (${failed.size} Failed)`;
+        };
 
         this.thumbnailSettled = (name, success) => {
             if (completed.has(name)) return;
@@ -327,23 +364,25 @@ class App {
             update();
             if (completed.size === total) {
                 setTimeout(() => {
-                    observer.disconnect();
-                    this.ui.loadingIndicator.hidden = true;
-                }, 1000);
+                    if (observer) observer.disconnect();
+                    clearTimeout(timer);
+                    loadingIndicator.classList.add('finished');
+                    setTimeout(() => { loadingIndicator.hidden = true; }, 250);
+                }, 750);
             }
         };
         update();
         if (!total) {
-            observer.disconnect();
-            this.ui.loadingIndicator.hidden = true;
+            if (observer) observer.disconnect();
+            loadingIndicator.hidden = true;
         }
     }
 
     async initializeSphere() {
         if (this.sphereReady) return true;
 
-        const button = this.ui.layoutButtons[1];
-        button.disabled = true;
+        const buttons = [...this.ui.layoutButtons].filter(button => button.dataset.layout === '3D');
+        buttons.forEach(button => button.disabled = true);
         try {
             await Promise.all([
                 this.loadSphereScript('./js/vendor/three-r128.min.js', 'THREE'),
@@ -356,23 +395,24 @@ class App {
                 this.isMobile,
                 this.isDebug,
                 () => { if (!this.isSlideshowActive) this.toggleMagnifier(); },
-                this.thumbnailSettled
+                this.thumbnailSettled,
+                this.metadata
             );
             this.sphereReady = true;
-            button.removeAttribute('title');
+            buttons.forEach(button => button.removeAttribute('title'));
             return true;
         } catch (error) {
             this.log('3D view unavailable, showing the grid.', error);
-            button.title = '3D could not load. Select 3D to try again.';
+            buttons.forEach(button => button.title = 'Retry 3D');
             this.ui.sphereHint.hidden = false;
             this.ui.sphereHint.textContent = error.name === 'WebGLUnavailableError'
-                ? 'This browser could not start WebGL. You can browse in Grid.'
-                : '3D could not load. You can browse in Grid.';
+                ? 'WebGL Unavailable · Opening Grid'
+                : '3D Unavailable · Opening Grid';
             clearTimeout(this.sphereHintTimer);
             this.sphereHintTimer = setTimeout(() => { this.ui.sphereHint.hidden = true; }, 5000);
             return false;
         } finally {
-            button.disabled = false;
+            buttons.forEach(button => button.disabled = false);
         }
     }
 
@@ -399,6 +439,15 @@ class App {
 
     applySetting(key, value) {
         // Update view logic
+        if (key === 'museumTheme') {
+            const theme = document.getElementById('set-theme');
+            theme.value = value;
+            if (!theme.value) theme.value = this.settings.defaults.museumTheme;
+            this.ui.stage.dataset.theme = theme.value;
+            if (theme.value === 'aurora') addAurora(this.ui.stage);
+            this.view3d.updateSettings(key, theme.value);
+            this.updateThemeControls();
+        }
         if (key === 'resolution' || key === 'sphereSpacing' || key === 'particleCount' || key === 'sensitivity') {
             this.view3d.updateSettings(key, value);
         }
@@ -433,28 +482,8 @@ class App {
 
     applyAllSettings() {
         // Sync all settings from manager to views
-        const keys = ['resolution', 'sphereSpacing', 'particleCount', 'gridColumns', 'slideshowInterval', 'sensitivity'];
+        const keys = ['museumTheme', 'resolution', 'sphereSpacing', 'particleCount', 'gridColumns', 'slideshowInterval', 'sensitivity'];
         keys.forEach(k => this.applySetting(k, this.settings.get(k)));
-    }
-
-    preloadFullImages() {
-        this.log("Starting background preload of full images...");
-        const dir = this.useDataSaver ? 'thumbs' : 'fulls';
-        if (dir === 'thumbs') return;
-
-        // Low priority loading
-        let loadedCount = 0;
-        this.images.forEach((imgName, index) => {
-            // Stagger requests to avoid freezing UI
-            setTimeout(() => {
-                const img = new Image();
-                img.src = `./fulls/${imgName}.jpg`;
-                img.onload = () => {
-                    loadedCount++;
-                    if (loadedCount === this.images.length) this.log("All full images preloaded.");
-                };
-            }, index * 200);
-        });
     }
 
     useStaticFallback() {
@@ -524,13 +553,15 @@ class App {
 
         this.ui.layoutButtons.forEach(button => {
             button.onclick = async () => {
-                if (!this.images.length || button.dataset.layout === this.mode) return;
+                if (!this.images.length || button.getAttribute('aria-pressed') === 'true') return;
                 const layout = button.dataset.layout;
                 if (layout === '3D' && !await this.initializeSphere()) return;
-                if (this.viewState.getState() === 'explore') this.switchMode(layout);
+                if (this.viewState.getState() !== 'explore') return;
+                this.changeLayout(layout, button.dataset.scene === 'museum');
             };
         });
         window.addEventListener('resize', () => {
+            this.view3d.finishTransition();
             if (this.mode === '3D') this.view3d.resize();
         });
 
@@ -538,13 +569,27 @@ class App {
         this.ui.leftArrow.onclick = () => this.prev();
         this.ui.rightArrow.onclick = () => this.next();
 
-        // Map native wheel to zoom in 3D (prevent default scroll if in 3D)
-        // Note: View3D handles the zoom logic, App just ensures it doesn't conflict
-        // Added listener in View3D directly, so no change needed here except ensuring overlays don't block.
-
 
         // Keyboard
         document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !settingsModal.classList.contains('hidden')) {
+                closeSettings.click();
+                return;
+            }
+            if (e.target.matches('input, select, textarea') || e.altKey || e.metaKey || e.ctrlKey) return;
+            if (!settingsModal.classList.contains('hidden') || licenseOverlay.classList.contains('visible')) return;
+            if (this.ui.lightPollutionOverlay.classList.contains('visible')) {
+                if (e.key === 'Escape') this.hideLightPollutionMap();
+                return;
+            }
+            if (this.desktop && this.mode === '3D' && this.viewState.getState() === 'explore') {
+                if (e.key === 'Enter' && !e.target.closest('button,a')) this.view3d.selectIndex(this.currentIndex);
+                if (this.view3d.museum) {
+                    if (['w', 'W', 'd', 'D', 'ArrowUp'].includes(e.key)) this.next();
+                    if (['s', 'S', 'a', 'A', 'ArrowDown'].includes(e.key)) this.prev();
+                }
+                if (e.key === 'Escape') return;
+            }
             if (e.key === 'ArrowLeft') this.prev();
             if (e.key === 'ArrowRight') this.next();
             if (e.key === 'Escape') {
@@ -671,6 +716,9 @@ class App {
         bindInput('set-resolution', 'resolution', true);
         bindInput('set-sphere', 'sphereSpacing', true);
         bindInput('set-particles', 'particleCount', false);
+        document.getElementById('set-theme').onchange = ({ target }) => {
+            this.settings.set('museumTheme', target.value);
+        };
         document.getElementById('set-grid').onchange = ({ target }) => {
             this.settings.set('gridColumns', target.value === 'auto' ? 'auto' : Number(target.value));
         };
@@ -690,22 +738,21 @@ class App {
         }
         // Listen for messages from Independent Viewers (Immersive & License)
         window.addEventListener('message', (e) => {
-            if (e.data.action === 'close') {
+            if (e.source !== this.ui.immersiveFrame.contentWindow &&
+                e.source !== document.getElementById('licenseIframe').contentWindow) return;
+            if (e.data?.action === 'close') {
                 // Close requests from the immersive iframe should fully exit
                 // to gallery, not drop back to the PREVIEW line view.
-                if (this.viewState.getState() === 'detail') {
-                    this.viewState.transition('preview');
-                }
-                this.closeFullscreen();
-            } else if (e.data.action === 'closeLicense') {
+                this.closeFullscreen(true);
+            } else if (e.data?.action === 'closeLicense') {
                 this.hideLicense();
-            } else if (e.data.action === 'next') {
+            } else if (e.data?.action === 'next') {
                 this.next(true); // Determine next index -> update iframe
-            } else if (e.data.action === 'prev') {
+            } else if (e.data?.action === 'prev') {
                 this.prev();
-            } else if (e.data.action === 'startSlideshow') {
+            } else if (e.data?.action === 'startSlideshow') {
                 if (!this.isSlideshowActive) this.startSlideshow();
-            } else if (e.data.action === 'stopSlideshow') {
+            } else if (e.data?.action === 'stopSlideshow') {
                 if (this.isSlideshowActive) this.stopSlideshow();
             }
         });
@@ -736,39 +783,85 @@ class App {
         }
     }
 
-    switchMode(newMode) {
+    updateThemeControls() {
+        const museum = this.desktop && this.mode === '3D' && this.view3d.museum;
+        const theme = document.getElementById('set-theme');
+        theme.previousElementSibling.textContent = museum ? 'Museum Theme' : 'Sky Theme';
+        document.getElementById('set-particles').closest('label').hidden = theme.value === 'golden-hour';
+    }
+
+    changeLayout(layout, museum) {
+        const view = this.view3d;
+        const {grid, stage} = this.ui;
+        const animate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const toGrid = layout === '2D';
+        const fromGrid = this.mode === '2D';
+        const poses = animate && !toGrid
+            ? (fromGrid && !view.transition ? gridPoses(view, grid) : scenePoses(view))
+            : null;
+        view.finishTransition();
+        if (animate) {
+            // Crossfade only the sky gradient. Keep the aurora and the controls live.
+            const sky = document.createElement('div');
+            sky.className = 'previous-sky';
+            sky.style.background = getComputedStyle(stage, '::before').background;
+            stage.append(sky);
+            sky.animate([{opacity: 1}, {opacity: 0}], 550).onfinish = () => sky.remove();
+        }
+        if (!toGrid) {
+            if (this.desktop) view.setMuseum(museum, this.currentIndex);
+            else view.centerOrbit(this.currentIndex);
+            if (animate) view.beginTransition(poses, false, grid);
+        }
+        this.switchMode(layout, toGrid && animate);
+        if (toGrid) {
+            this.view2d.goToIndex(this.currentIndex, 'instant');
+            if (animate) view.beginTransition(gridPoses(view, grid), true, grid);
+        }
+    }
+
+    switchMode(newMode, keepCanvas = false) {
         // ALWAYS close fullscreen/viewer when switching modes.
         this.closeFullscreen();
 
         this.mode = newMode;
+        const museum = this.desktop && newMode === '3D' && this.view3d.museum;
+        document.body.classList.toggle('museum', museum);
+        document.body.classList.toggle('orbit', newMode === '3D' && !museum);
+        document.body.classList.toggle('grid', newMode === '2D');
+        document.getElementById('set-sphere').previousElementSibling.textContent = museum ? 'Exhibit Spacing' : 'Sphere Scale';
+        this.updateThemeControls();
         this.ui.layoutButtons.forEach(button => {
-            button.setAttribute('aria-pressed', String(button.dataset.layout === newMode));
+            const match = button.dataset.layout === newMode && (!this.desktop || newMode === '2D' ||
+                button.dataset.scene === (museum ? 'museum' : 'orbit'));
+            button.setAttribute('aria-pressed', String(match));
         });
-
-        if (newMode === '3D') this.ui.sphereHint.hidden = true;
-        if (newMode === '3D' && !this.hasShownSphereHint) {
-            this.hasShownSphereHint = true;
-            this.ui.sphereHint.hidden = false;
-            this.ui.sphereHint.textContent = this.isMobile
-                ? 'Drag to Rotate - Tap A Photo'
-                : 'Drag to Rotate - Click A Photo';
-            clearTimeout(this.sphereHintTimer);
-            this.sphereHintTimer = setTimeout(() => { this.ui.sphereHint.hidden = true; }, 5000);
-        }
+        document.getElementById('exhibit-guide').hidden = !museum || !this.images.length;
+        document.getElementById('museum-hint').hidden = !museum;
+        if (newMode === '3D') {
+            this.ui.sphereHint.hidden = museum;
+            if (!museum) {
+                this.ui.sphereHint.textContent = this.desktop
+                    ? 'Drag to Rotate · Scroll to Zoom · Click to View' : 'Swipe to Rotate · Tap a Photo';
+                clearTimeout(this.sphereHintTimer);
+                this.sphereHintTimer = setTimeout(() => { this.ui.sphereHint.hidden = true; }, 5000);
+            }
+        } else if (this.sphereReady) this.ui.sphereHint.hidden = true;
 
         if (newMode === '2D') this.ui.grid.append(this.ui.footer);
         else this.ui.galleryDock.insertBefore(this.ui.footer, this.ui.sphereHint);
 
         if (newMode === '3D') {
             this.view2d.hide();
-            this.view3d.show(); // This calls resumeRendering() internal to View3D
-            this.view3d.resize();
+            this.view3d.show();
 
             this.ui.leftArrow.hidden = true;
             this.ui.rightArrow.hidden = true;
         } else {
-            this.view3d.hide();
-            this.view3d.pauseRendering();
+            if (!keepCanvas) {
+                this.view3d.hide();
+                this.view3d.pauseRendering();
+            }
             this.view2d.show();
 
             this.ui.leftArrow.hidden = true;
@@ -777,6 +870,7 @@ class App {
     }
 
     selectImage(index, openViewer = false, direction = 0) {
+        this.view3d.finishTransition();
         // If we are already in detail mode, stay there and update the content
         const isDetail = this.viewState.getState() === 'detail';
 
@@ -795,7 +889,7 @@ class App {
         this.currentIndex = index;
 
         // Sync Views
-        if (this.mode === '3D') this.view3d.goToIndex(index);
+        if (this.mode === '3D') this.view3d.goToIndex(index, openViewer);
         else this.view2d.goToIndex(index);
 
         // Update image counter
@@ -803,21 +897,9 @@ class App {
             this.ui.imageCounter.textContent = `${index + 1} / ${this.images.length}`;
         }
 
-        // Update inline EXIF strip
-        if (this.ui.viewerExifStrip) {
-            const imgName = this.images[index];
-            const m = this.metadata[imgName];
-            const fields = [
-                m && m['Image Model'],
-                m && m['EXIF FocalLength'] && `${m['EXIF FocalLength']}mm`,
-                m && m['EXIF FNumber'] && `f/${m['EXIF FNumber']}`,
-                m && m['EXIF ISOSpeedRatings'] && `ISO ${m['EXIF ISOSpeedRatings']}`,
-            ].filter(Boolean);
-            this.ui.viewerExifStrip.innerHTML = fields.map(f => `<span>${f}</span>`).join('');
-        }
-
-        // Update Metadata
-        this.updateMetadata(index);
+        // Use the same EXIF formatting for the exhibit, preview, and magnifier.
+        const data = this.metadata[this.images[index]] || {};
+        renderCameraSettings(this.ui.viewerExifStrip, cameraSettings(data));
 
         // Check visibility
         const isViewerVisible = !this.ui.imageViewer.hidden;
@@ -831,7 +913,7 @@ class App {
         }
 
         // Preload neighbors
-        this.preloadImages(index);
+        if (openViewer || isViewerVisible) this.preloadImages(index);
     }
 
     preloadImages(index) {
@@ -843,19 +925,18 @@ class App {
         });
     }
 
+    photoURL(index) {
+        const name = this.images[index];
+        if (this.useDataSaver) return `./thumbs/${encodeURIComponent(name)}.jpg`;
+        const filename = this.metadata[name]?.sourceFile || `${name}.jpg`;
+        return `./fulls/${encodeURIComponent(filename)}`;
+    }
+
     preloadHighRes(index) {
-        if (!this.images[index]) return;
-        const imgName = this.images[index];
-        const dir = this.useDataSaver ? 'thumbs' : 'fulls';
-        const src = `./${dir}/${imgName}.jpg`;
-        // Create link
-        const link = document.createElement('link');
-        link.rel = 'preload';
-        link.as = 'image';
-        link.href = src;
-        document.head.appendChild(link);
-        // Create Image object
-        new Image().src = src;
+        if (!this.images[index] || this.useDataSaver) return;
+        const image = new Image();
+        image.fetchPriority = index === this.currentIndex ? 'high' : 'low';
+        image.src = this.photoURL(index);
     }
 
     next(openViewer = false) {
@@ -981,86 +1062,9 @@ class App {
 
     // --- Metadata Logic ---
     updateMetadata(index) {
-        if (!this.images[index]) return;
-        const imgName = this.images[index];
-        const data = this.metadata[imgName];
-
-        let html = `<h2>${imgName}.jpg</h2>`;
-
-        if (data) {
-            // Formatting helpers
-            const exifToDate = (ts) => {
-                if (!ts) return 'N/A';
-                const [d, t] = ts.split(' ');
-                return new Date(d.replace(/:/g, '/') + ' ' + t);
-            };
-            const formatDate = (date) => {
-                if (date === 'N/A') return 'N/A';
-                if (!(date instanceof Date) || isNaN(date)) return 'N/A';
-                const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' };
-                return date.toLocaleDateString('en-US', options);
-            };
-
-            // GPS
-            const convertDegrees = (valStr) => {
-                const matches = valStr.match(/(\d+\s*\/\s*\d+|\d+(\.\d+)?)/g);
-                if (!matches || matches.length < 3) return NaN;
-                const parts = matches.map(s => {
-                    if (s.includes('/')) {
-                        const [n, d] = s.split('/').map(Number);
-                        return n / d;
-                    }
-                    return Number(s);
-                });
-                return parts[0] + (parts[1] / 60) + (parts[2] / 3600);
-            };
-
-            const getGPS = (d) => {
-                const lat = d['GPS GPSLatitude'], latRef = d['GPS GPSLatitudeRef'];
-                const lon = d['GPS GPSLongitude'], lonRef = d['GPS GPSLongitudeRef'];
-                if (lat && latRef && lon && lonRef) {
-                    let layout = convertDegrees(lat);
-                    if (latRef === 'S') layout *= -1;
-                    let long = convertDegrees(lon);
-                    if (lonRef === 'W') long *= -1;
-                    if (!isNaN(layout) && !isNaN(long)) return { lat: layout.toFixed(4), lon: long.toFixed(4) };
-                }
-                return null;
-            };
-
-            const captureDate = exifToDate(data['Image DateTime']);
-            const gps = getGPS(data);
-            const w = data['Image Width'] || 'N/A';
-            const h = data['Image Height'] || 'N/A';
-            const res = (w !== 'N/A' && h !== 'N/A') ? (w * h / 1000000).toFixed(1) : 'N/A';
-            const size = data['File Size'] ? (data['File Size'] / (1000 * 1000)).toFixed(2) : 'N/A';
-            const model = data['Image Model'] || 'N/A';
-
-            // Eval for rational numbers like "1/50"
-            const safeEval = (s) => { try { return eval(s); } catch { return s; } };
-            const iso = data['EXIF ISOSpeedRatings'] ? safeEval(data['EXIF ISOSpeedRatings']) : 'N/A';
-            const f = data['EXIF FNumber'] ? safeEval(data['EXIF FNumber']) : 'N/A';
-            const focalLength = data['EXIF FocalLength'] ? safeEval(data['EXIF FocalLength']) : 'N/A';
-            const expRaw = data['EXIF ExposureTime'] ? safeEval(data['EXIF ExposureTime']) : 'N/A';
-            const exp = (typeof expRaw === 'number' && expRaw < 0.1 && expRaw > 0) ? `1/${Math.round(1 / expRaw)}` : expRaw;
-
-            html += `<p>🗓️: ${formatDate(captureDate)}</p>`;
-            if (gps) {
-                // We add a data attribute or global function click handler wrapper
-                window.showMap = (lat, lon) => this.showLightPollutionMap(lat, lon);
-                html += `<p>📍: <span style="text-decoration: underline; cursor: pointer;" onclick="window.showMap(${gps.lat}, ${gps.lon})">${gps.lat}, ${gps.lon}</span></p>`;
-            } else {
-                html += `<p>📍: N/A</p>`;
-            }
-            html += `<p>📷: ${model}</p>`;
-            html += `<p>${size} MB | ${w}x${h} | ${res} MP</p>`;
-            html += `<p>ISO ${iso} | ${focalLength}mm | F${f} | ${exp}" s</p>`;
-
-        } else {
-            html += `<p>No metadata available.</p>`;
-        }
-
-        this.ui.metadataViewer.innerHTML = html;
+        const name = this.images[index];
+        if (name) renderPhotoInfo(this.ui.metadataViewer, name, this.metadata[name] || {},
+            url => this.showLightPollutionMap(url));
     }
 
     toggleMetadata() {
@@ -1093,17 +1097,15 @@ class App {
         this.hideFooter();
 
         // Construct URL
-        const imgName = this.images[index];
-        const dir = this.useDataSaver ? 'thumbs' : 'fulls';
 
         let nextIdx = index + 1;
         if (nextIdx >= this.images.length) nextIdx = 0;
         let prevIdx = index - 1;
         if (prevIdx < 0) prevIdx = this.images.length - 1;
 
-        const mainPath = `./${dir}/${imgName}.jpg`;
-        const nextPath = `./${dir}/${this.images[nextIdx]}.jpg`;
-        const prevPath = `./${dir}/${this.images[prevIdx]}.jpg`;
+        const mainPath = this.photoURL(index);
+        const nextPath = this.photoURL(nextIdx);
+        const prevPath = this.photoURL(prevIdx);
 
         let url = `immersive.html?img=${encodeURIComponent(mainPath)}`;
         url += `&next=${encodeURIComponent(nextPath)}`;
@@ -1112,15 +1114,6 @@ class App {
         if (this.isSlideshowActive) {
             url += `&slideshow=1`;
             url += `&interval=${this.slideshowInterval}`;
-        }
-
-        if (this.metadata[imgName]) {
-            const m = this.metadata[imgName];
-            if (m['Image DateTime']) url += `&meta_date=${encodeURIComponent(m['Image DateTime'])}`;
-            if (m['Image Model']) url += `&meta_model=${encodeURIComponent(m['Image Model'])}`;
-            if (m['EXIF ISOSpeedRatings']) url += `&meta_iso=${encodeURIComponent(m['EXIF ISOSpeedRatings'])}`;
-            if (m['EXIF ExposureTime']) url += `&meta_shutter=${encodeURIComponent(m['EXIF ExposureTime'])}`;
-            if (m['EXIF FNumber']) url += `&meta_fstop=${encodeURIComponent(m['EXIF FNumber'])}`;
         }
 
         // Update if different (prevents reloading if just showing/hiding, but we usually want to update state)
@@ -1280,7 +1273,6 @@ class App {
 
     mountActiveImage(index, direction = 0) {
         this.log(`mountActiveImage called for Idx:${index}`);
-        const imgName = this.images[index];
         const container = this.ui.fullImageContainer;
 
         // --- 1. CLEANUP & UI RESET ---
@@ -1576,8 +1568,7 @@ class App {
         container.appendChild(overlay);
 
         // Datasaver Logic
-        const dir = this.useDataSaver ? 'thumbs' : 'fulls';
-        newImg.src = `./${dir}/${imgName}.jpg`;
+        newImg.src = this.photoURL(index);
     }
 
     toggleMagnifier() {
@@ -1734,14 +1725,14 @@ class App {
         }
     }
 
-    closeFullscreen() {
+    closeFullscreen(fromMagnifier = false) {
         const currentState = this.viewState.getState();
         this.log(`closeFullscreen called from state: ${currentState}`);
 
         // Stop Slideshow
         if (this.isSlideshowActive) this.stopSlideshow();
 
-        if (currentState === 'detail') {
+        if (currentState === 'detail' && !fromMagnifier) {
             // If in DETAIL (Immersive Frame), return to PREVIEW (Line View / Legacy Overlay)
             this.toggleMagnifier();
             return;
@@ -1793,18 +1784,7 @@ class App {
         // Transition -> 'explore' (Sphere/Grid)
         this.viewState.transition('explore');
 
-        // Force Canvas Visibility & Resume
-        if (this.mode === '3D') {
-            const g3d = document.getElementById('gallery-3d');
-            if (g3d) {
-                g3d.style.display = 'block';
-                requestAnimationFrame(() => {
-                    if (this.mode === '3D') this.view3d.resumeRendering();
-                    // Exit line view to return to sphere
-                    this.view3d.exitLineView();
-                });
-            }
-        } else {
+        if (this.mode === '2D') {
             const g2d = document.getElementById('gallery-2d');
             if (g2d) {
                 g2d.style.display = 'grid';
@@ -1859,7 +1839,7 @@ class App {
         container.innerHTML = '';
         this.images.forEach((imgName, i) => {
             const img = document.createElement('img');
-            img.src = `./thumbs/${imgName}.jpg`;
+            img.src = `./thumbs/${encodeURIComponent(imgName)}.jpg`;
             img.className = 'thumb-small';
             img.dataset.index = i;
             img.onclick = (e) => {
@@ -1937,14 +1917,13 @@ class App {
 
         // Feature: Auto-close viewer on fullscreen exit (User Request)
         // If we just exited fullscreen, close the viewer experience to sync states.
-        if (!isFullscreen) {
+        if (!isFS) {
             this.closeFullscreen();
         }
     }
 
     // --- Light Pollution Map ---
-    showLightPollutionMap(lat, lon) {
-        const url = `https://timothydo.me/astronomy/lightpollution/?lat=${lat}&lon=${lon}`;
+    showLightPollutionMap(url) {
         this.ui.lightPollutionIframe.src = url;
         this.ui.lightPollutionOverlay.classList.add('visible');
     }

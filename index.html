@@ -5,10 +5,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gallery</title>
+    <!-- Set a collection icon here, or leave blank to use the gallery name or folder. -->
+    <meta name="gallery-emoji" content="">
     <link rel="icon"
-        href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📷</text></svg>">
+        href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🪐</text></svg>">
     <!-- App CSS -->
-    <link rel="stylesheet" href="css/style.css?v=6">
+    <link rel="preload" href="css/fonts/roboto-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="css/fonts/roboto.css">
+    <link rel="stylesheet" href="css/style.css?v=15">
 </head>
 
 <body>
@@ -19,13 +23,24 @@
         <div id="loading-screen">
             <div class="spinner"></div>
             <div id="gallery-loading">
-                <label for="gallery-progress">Loading Gallery</label>
-                <progress id="gallery-progress" aria-describedby="gallery-loading-stats"></progress>
-                <div id="gallery-loading-stats"></div>
+                <div class="loading-heading">
+                    <span id="gallery-loading-label">Loading Gallery</span>
+                    <span id="gallery-percent" aria-hidden="true">0%</span>
+                </div>
+                <div id="gallery-progress" role="progressbar" aria-labelledby="gallery-loading-label"
+                    aria-describedby="gallery-loading-stats"></div>
+                <div id="gallery-loading-stats">
+                    <span id="gallery-count">Preparing…</span>
+                    <span id="gallery-data">0 KB</span>
+                    <span id="gallery-speed">— KB/s</span>
+                </div>
             </div>
         </div>
 
-        <h1 id="title">Gallery</h1>
+        <h1 id="title">
+            <span class="gallery-emoji" aria-hidden="true">🪐</span>
+            <span class="gallery-name">Gallery</span>
+        </h1>
         <div id="fps-counter" hidden
             style="position: fixed; top: 10px; left: 10px; font-size: 0.8em; opacity: 0.7; z-index: 100; font-family: monospace;">
             FPS: 60</div>
@@ -33,9 +48,19 @@
 
         <div id="controls-container">
             <div class="gallery-toolbar">
-                <div id="layout-switch" role="group" aria-label="Gallery layout">
-                    <button type="button" data-layout="2D" aria-pressed="false">Grid</button>
-                    <button type="button" data-layout="3D" aria-pressed="true">3D</button>
+                <div id="layout-switch" role="group" aria-label="Gallery Layout">
+                    <button type="button" data-layout="3D" data-scene="museum" aria-pressed="true">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9l10-6 10 6zM5 11v7m5-7v7m4-7v7m5-7v7M2 21h20"/></svg>
+                        <span>3D</span>
+                    </button>
+                    <button type="button" data-layout="3D" data-scene="orbit" aria-pressed="false" hidden>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.5" ry="9"/><path d="M3 12h18"/></svg>
+                        Orbit
+                    </button>
+                    <button type="button" data-layout="2D" aria-pressed="false">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>
+                        Grid
+                    </button>
                 </div>
                 <button id="controls-toggle" title="Menu" aria-label="Toggle Menu" aria-expanded="false">
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" class="icon-menu">
@@ -49,20 +74,20 @@
                 </button>
             </div>
             <div id="controls-list">
-                <button id="refresh" title="Reload Gallery" aria-label="Reload gallery">
+                <button id="refresh" title="Reload Gallery" aria-label="Reload Gallery">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M23 4v6h-6M1 20v-6h6" />
                         <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
                     </svg>
                 </button>
-                <button id="toggleSettings" title="Settings" aria-label="Open settings">
+                <button id="toggleSettings" title="Settings" aria-label="Open Settings">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path
                             d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
                         <circle cx="12" cy="12" r="3" />
                     </svg>
                 </button>
-                <button id="global-fullscreen" title="Go Fullscreen" aria-label="Toggle fullscreen">
+                <button id="global-fullscreen" title="Go Fullscreen" aria-label="Toggle Fullscreen">
                     <svg class="icon-expand" width="20" height="20" viewBox="0 0 24 24" fill="none"
                         stroke="currentColor" stroke-width="2">
                         <path
@@ -82,7 +107,19 @@
             <div class="settings-content">
                 <div class="settings-header">
                     <h2>Gallery Settings</h2>
-                    <button id="closeSettings" aria-label="Close settings">✖️</button>
+                    <button id="closeSettings" aria-label="Close Settings">✖️</button>
+                </div>
+
+                <div class="setting-group">
+                    <label>
+                        <span>Sky Theme</span>
+                        <select id="set-theme">
+                            <option value="aurora">Northern Lights</option>
+                            <option value="night">Night Sky</option>
+                            <option value="blue-hour">Blue Hour</option>
+                            <option value="golden-hour">Golden Hour</option>
+                        </select>
+                    </label>
                 </div>
 
                 <div class="setting-group" id="group-3d">
@@ -148,6 +185,25 @@
             </div>
         </div>
 
+        <section id="exhibit-guide" aria-label="Museum Navigation" hidden>
+            <button id="previous-exhibit" aria-label="Previous Exhibit">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 12H3m8-8-8 8 8 8"/></svg>
+            </button>
+            <button id="open-exhibit" aria-live="polite" aria-atomic="true">
+                <span id="exhibit-index"></span>
+                <span id="exhibit-title"></span>
+                <span id="exhibit-subtitle"></span>
+                <span class="camera-settings" id="exhibit-settings"></span>
+            </button>
+            <button id="next-exhibit" aria-label="Next Exhibit">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 12h18M13 4l8 8-8 8"/></svg>
+            </button>
+            <input id="exhibit-track" type="range" min="1" value="1" aria-label="Walk to Exhibit">
+        </section>
+        <div id="museum-hint" hidden>
+            <svg width="16" height="22" viewBox="0 0 16 22" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1" y="1" width="14" height="20" rx="7"/><path d="M8 5v5"/></svg>
+            <span>Scroll to Walk</span><span>Click to View</span>
+        </div>
         <div id="gallery-dock">
             <footer id="gallery-footer">
                 <h2>© <a href="https://timothydo.me/photography" target="_blank">TheDoShoots</a> 2026. By Timothy Do. <a
@@ -159,27 +215,26 @@
     </div>
 
     <!-- Navigation Hints / Arrows (Moved to root to ensure correct Z-Index stacking over viewer) -->
-    <button id="leftArrow" class="nav-arrow" aria-label="Previous image">❮</button>
-    <button id="rightArrow" class="nav-arrow" aria-label="Next image">❯</button>
+    <button id="leftArrow" class="nav-arrow" aria-label="Previous Image">❮</button>
+    <button id="rightArrow" class="nav-arrow" aria-label="Next Image">❯</button>
 
-    <!-- 3D View Container -->
-    <div id="gallery-3d"></div>
-
-    <!-- 2D View Container -->
-    <div id="gallery-2d"></div>
+    <div id="gallery-stage">
+        <div id="gallery-3d"></div>
+        <div id="gallery-2d"></div>
+    </div>
 
     <!-- 2D Fullscreen Viewer Overlay (classic behavior) -->
-    <div id="imageViewer" hidden role="dialog" aria-modal="true" aria-label="Image viewer" aria-describedby="image-counter" tabindex="-1">
+    <div id="imageViewer" hidden role="dialog" aria-modal="true" aria-label="Image Viewer" aria-describedby="image-counter" tabindex="-1">
         <!-- Controls Container -->
         <!-- Controls Container -->
         <div id="viewer-controls-container">
             <div class="gallery-toolbar">
-                <button id="exitViewer" title="Close Viewer" aria-label="Close viewer">
+                <button id="exitViewer" title="Close Viewer" aria-label="Close Viewer">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M18 6L6 18M6 6L18 18" />
                     </svg>
                 </button>
-                <button id="toggleMetadata" title="Info" aria-label="Toggle image info" aria-controls="metadataViewer" aria-expanded="false">
+                <button id="toggleMetadata" title="Info" aria-label="Toggle Image Info" aria-controls="metadataViewer" aria-expanded="false">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="12" cy="12" r="10"></circle>
                         <line x1="12" y1="16" x2="12" y2="12"></line>
@@ -198,7 +253,7 @@
                 </button>
             </div>
             <div id="viewer-controls-list">
-                <button id="fullscreenToggle" title="Fullscreen" aria-label="Toggle fullscreen">
+                <button id="fullscreenToggle" title="Fullscreen" aria-label="Toggle Fullscreen">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path
                             d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
@@ -217,7 +272,7 @@
                         <path d="M19 12H5M12 19l-7-7 7-7" />
                     </svg>
                 </button>
-                <button id="viewer-slideshow" title="Toggle Slideshow" aria-label="Toggle slideshow">
+                <button id="viewer-slideshow" title="Toggle Slideshow" aria-label="Toggle Slideshow">
                     <svg class="icon-play" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                         stroke-width="2">
                         <polygon points="5 3 19 12 5 21 5 3"></polygon>
@@ -228,7 +283,7 @@
                         <rect x="14" y="4" width="4" height="16"></rect>
                     </svg>
                 </button>
-                <button id="toggleThumbs" title="Toggle Palette" aria-label="Toggle thumbnail strip">
+                <button id="toggleThumbs" title="Toggle Palette" aria-label="Toggle Thumbnail Strip">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <rect x="3" y="3" width="7" height="7"></rect>
                         <rect x="14" y="3" width="7" height="7"></rect>
@@ -242,7 +297,7 @@
         <div id="full-image-container"></div>
         <div id="viewer-dock">
             <div id="metadataViewer" class="hidden"></div>
-            <div id="viewer-exif-strip" aria-hidden="true"></div>
+            <div id="viewer-exif-strip" class="camera-settings" role="group" aria-label="Camera Settings"></div>
             <div id="image-counter" aria-live="polite" aria-atomic="true"></div>
             <div id="viewer-hint" aria-hidden="true" hidden></div>
             <div id="thumbnail-selector" class="hidden"></div>
@@ -256,7 +311,7 @@
     <div id="lightPollutionMapOverlay">
         <div id="lightPollutionMapContainer">
             <iframe id="lightPollutionMapIframe" frameborder="0" scrolling="no"></iframe>
-            <button id="lightPollutionMapCloseButton" aria-label="Close light pollution map">✖️</button>
+            <button id="lightPollutionMapCloseButton" aria-label="Close Light Pollution Map">✖️</button>
         </div>
     </div>
 
@@ -265,14 +320,14 @@
         <div id="licenseContainer">
             <div class="license-header">
                 <h2>License</h2>
-                <button id="closeLicense" aria-label="Close license">✖️</button>
+                <button id="closeLicense" aria-label="Close License">✖️</button>
             </div>
             <iframe id="licenseIframe" src="about:blank"></iframe>
         </div>
     </div>
 
     <!-- App JS -->
-    <script type="module" src="js/app.js?v=11"></script>
+    <script type="module" src="js/app.js?v=18"></script>
 </body>
 
 </html>

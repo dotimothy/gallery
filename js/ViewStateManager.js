@@ -22,7 +22,6 @@ export class ViewStateManager {
         };
 
         this.transitionInProgress = false;
-        this.lastTransitionTime = 0;
     }
 
     /**
@@ -31,47 +30,19 @@ export class ViewStateManager {
      * @returns {boolean} - Success status
      */
     transition(newState) {
-        // Prevent rapid-fire transitions
-        const now = Date.now();
-        if (now - this.lastTransitionTime < 300) {
-            
-            return false;
-        }
-
-        if (this.transitionInProgress) {
-            
-            return false;
-        }
-
-        if (!this.isValidTransition(this.currentState, newState)) {
-            
-            return false;
-        }
-
         const previousState = this.currentState;
+        if (this.transitionInProgress || !this.isValidTransition(previousState, newState)) return false;
+
+        // Guard against recursive hooks without dropping a close during a camera flight.
         this.transitionInProgress = true;
-        this.lastTransitionTime = now;
-
-        
-
-        // Execute exit hooks
-        if (this.stateHooks.onExit[previousState]) {
-            this.stateHooks.onExit[previousState](newState);
-        }
-
-        this.currentState = newState;
-
-        // Execute enter hooks
-        if (this.stateHooks.onEnter[newState]) {
-            this.stateHooks.onEnter[newState](previousState);
-        }
-
-        // Allow transitions after current frame completes
-        requestAnimationFrame(() => {
+        try {
+            this.stateHooks.onExit[previousState]?.(newState);
+            this.currentState = newState;
+            this.stateHooks.onEnter[newState]?.(previousState);
+            return true;
+        } finally {
             this.transitionInProgress = false;
-        });
-
-        return true;
+        }
     }
 
     /**

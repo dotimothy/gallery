@@ -1,3 +1,4 @@
+import { caption } from './photoMetadata.js?v=2';
 export class View2D {
     constructor(container) {
         this.container = container;
@@ -20,7 +21,7 @@ export class View2D {
         this.container.innerHTML = '';
         if (this.images.length === 0) {
             if (this.isDebug) console.warn("View2D: No images to render!");
-            this.container.innerHTML = '<p style="color:white;text-align:center;">No images found.</p>';
+            this.container.innerHTML = '<p style="color:white;text-align:center;">No Images Found.</p>';
             return;
         }
         this.images.forEach((imgName, index) => {
@@ -43,9 +44,8 @@ export class View2D {
             const img = document.createElement('img');
             img.loading = 'lazy';
             img.decoding = 'async';
-            img.src = `./thumbs/${imgName}.jpg`;
-            const altParts = [meta && meta['Image Model'], meta && meta['EXIF FocalLength'], meta && meta['EXIF DateTimeOriginal']].filter(Boolean);
-            img.alt = altParts.length ? altParts.join(' — ') : `Photo ${index + 1}`;
+            img.src = `./thumbs/${encodeURIComponent(imgName)}.jpg`;
+            img.alt = caption(imgName, meta).filter(Boolean).join(' — ');
 
             const revealThumb = () => {
                 this.onThumbnailSettled?.(imgName, true);
@@ -79,7 +79,7 @@ export class View2D {
 
     }
 
-    goToIndex(index) {
+    goToIndex(index, behavior = 'smooth') {
         // Highlight active thumbnail
         const thumbs = this.container.getElementsByClassName('thumb');
         for (let i = 0; i < thumbs.length; i++) {
@@ -87,7 +87,7 @@ export class View2D {
         }
 
         if (thumbs[index]) {
-            thumbs[index].scrollIntoView({ behavior: 'smooth', block: 'center' });
+            thumbs[index].scrollIntoView({ behavior, block: behavior === 'instant' ? 'nearest' : 'center' });
         }
     }
 
